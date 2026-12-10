@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -18,9 +22,11 @@ class BallTrackerApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final session = Supabase.instance.client.auth.currentSession;
+
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Ball Tracker',
+      title: 'Kamuolio duomenys',
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
@@ -29,7 +35,9 @@ class BallTrackerApp extends StatelessWidget {
         ),
         scaffoldBackgroundColor: const Color(0xFFF5F7FA),
       ),
-      home: const LoginPage(),
+      home: session != null
+          ? const HomePage()
+          : const LoginPage(),
     );
   }
 }
@@ -46,6 +54,7 @@ class _LoginPageState extends State<LoginPage> {
   final passwordController = TextEditingController();
 
   bool loading = false;
+  bool obscurePassword = true;
   String message = '';
 
   Future<void> login() async {
@@ -69,10 +78,10 @@ class _LoginPageState extends State<LoginPage> {
         ),
       );
     } catch (e) {
-  setState(() {
-    message = e.toString();
-  });
-}
+      setState(() {
+        message = e.toString();
+      });
+    }
 
     setState(() {
       loading = false;
@@ -115,22 +124,15 @@ class _LoginPageState extends State<LoginPage> {
             constraints: const BoxConstraints(maxWidth: 420),
             child: Column(
               children: [
-                Container(
-                  width: 76,
-                  height: 76,
-                  decoration: BoxDecoration(
-                    color: Colors.blue,
-                    borderRadius: BorderRadius.circular(22),
-                  ),
-                  child: const Icon(
-                    Icons.sports_soccer,
-                    color: Colors.white,
-                    size: 42,
-                  ),
-                ),
+                Image.asset(
+  'assets/logo.png',
+  width: 90,
+  height: 90,
+  fit: BoxFit.contain,
+),
                 const SizedBox(height: 20),
                 const Text(
-                  'Ball Tracker',
+                  'Kamuolio duomenys',
                   style: TextStyle(
                     fontSize: 32,
                     fontWeight: FontWeight.bold,
@@ -160,10 +162,25 @@ class _LoginPageState extends State<LoginPage> {
                 const SizedBox(height: 15),
                 TextField(
                   controller: passwordController,
-                  obscureText: true,
+                  obscureText: obscurePassword,
                   decoration: InputDecoration(
                     labelText: 'Slaptažodis',
                     prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      tooltip: obscurePassword
+                          ? 'Rodyti slaptažodį'
+                          : 'Slėpti slaptažodį',
+                      onPressed: () {
+                        setState(() {
+                          obscurePassword = !obscurePassword;
+                        });
+                      },
+                      icon: Icon(
+                        obscurePassword
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                    ),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
@@ -216,6 +233,115 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  Future<void> checkForUpdate() async {
+    try {
+      final packageInfo = await PackageInfo.fromPlatform();
+
+      final currentVersion = packageInfo.version;
+
+      final response = await http.get(
+        Uri.parse(
+          'https://api.github.com/repos/adodambrauskas-collab/Ball_tracker/releases/latest',
+        ),
+        headers: {
+          'Accept': 'application/vnd.github+json',
+        },
+      );
+
+      if (response.statusCode != 200) {
+        return;
+      }
+
+      final data = jsonDecode(response.body);
+
+      final latestTag = data['tag_name']?.toString() ?? '';
+      final latestVersion = latestTag.replaceFirst('v', '');
+
+      if (latestVersion.isEmpty) {
+        return;
+      }
+
+      final assets = data['assets'] as List<dynamic>? ?? [];
+
+      String? apkUrl;
+
+      for (final asset in assets) {
+        if (asset['name'] == 'app-release-$latestVersion.apk') {
+          apkUrl = asset['browser_download_url']?.toString();
+          break;
+        }
+      }
+
+      if (apkUrl == null || !mounted) {
+        return;
+      }
+
+      if (_isNewerVersion(latestVersion, currentVersion)) {
+        showDialog(
+          context: context,
+          builder: (context) {
+            return AlertDialog(
+              title: const Text('Yra naujas atnaujinimas'),
+              content: Text(
+                'Nauja Ball Tracker versija: v$latestVersion\n'
+                'Dabartinė versija: v$currentVersion',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(context);
+                  },
+                  child: const Text('Vėliau'),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    Navigator.pop(context);
+
+                    await launchUrl(
+                      Uri.parse(apkUrl!),
+                      mode: LaunchMode.externalApplication,
+                    );
+                  },
+                  child: const Text('Atnaujinti'),
+                ),
+              ],
+            );
+          },
+        );
+      }
+    } catch (e) {
+      print('Update check error: $e');
+    }
+  }
+
+  bool _isNewerVersion(String latest, String current) {
+    final latestParts =
+        latest.split('.').map(int.parse).toList();
+
+    final currentParts =
+        current.split('.').map(int.parse).toList();
+
+    while (latestParts.length < 3) {
+      latestParts.add(0);
+    }
+
+    while (currentParts.length < 3) {
+      currentParts.add(0);
+    }
+
+    for (int i = 0; i < 3; i++) {
+      if (latestParts[i] > currentParts[i]) {
+        return true;
+      }
+
+      if (latestParts[i] < currentParts[i]) {
+        return false;
+      }
+    }
+
+    return false;
+  }
+
   List<Map<String, dynamic>> measurements = [];
   List<Map<String, dynamic>> groups = [];
 
@@ -228,7 +354,9 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+
     loadData();
+    checkForUpdate();
   }
 
   Future<void> loadData() async {
@@ -255,8 +383,10 @@ class _HomePageState extends State<HomePage> {
       setState(() {
         measurements =
             List<Map<String, dynamic>>.from(results[0] as List);
+
         groups =
             List<Map<String, dynamic>>.from(results[1] as List);
+
         loading = false;
         error = '';
       });
@@ -750,14 +880,16 @@ class _HomePageState extends State<HomePage> {
                       child: _StatItem(
                         icon: Icons.speed,
                         label: 'Greitis',
-                        value: '${speed.toStringAsFixed(2)} m/s',
+                        value:
+                            '${speed.toStringAsFixed(2)} m/s',
                       ),
                     ),
                     Expanded(
                       child: _StatItem(
                         icon: Icons.timer_outlined,
                         label: 'Laikas',
-                        value: '${time.toStringAsFixed(2)} s',
+                        value:
+                            '${time.toStringAsFixed(2)} s',
                       ),
                     ),
                     Expanded(
@@ -800,8 +932,10 @@ class _HomePageState extends State<HomePage> {
     final groupId = group['id'] as int;
 
     final groupMeasurements = measurements
-        .where((measurement) =>
-            measurement['group_id'] == groupId)
+        .where(
+          (measurement) =>
+              measurement['group_id'] == groupId,
+        )
         .toList();
 
     double averageSpeed = 0.0;
@@ -818,7 +952,8 @@ class _HomePageState extends State<HomePage> {
       final speedList = speeds.toList();
 
       averageSpeed =
-          speedList.reduce((a, b) => a + b) / speedList.length;
+          speedList.reduce((a, b) => a + b) /
+              speedList.length;
 
       maxSpeed = speedList.reduce(
         (a, b) => a > b ? a : b,
@@ -921,9 +1056,10 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final latest = measurements.isNotEmpty
-        ? measurements.first
-        : null;
+    final latest =
+        measurements.isNotEmpty
+            ? measurements.first
+            : null;
 
     final latestMaxSpeed = latest != null
         ? (latest['max_speed'] as num?)?.toDouble() ?? 0.0
@@ -948,21 +1084,22 @@ class _HomePageState extends State<HomePage> {
                   fontWeight: FontWeight.bold,
                 ),
               )
-            : const Row(
-                children: [
-                  Icon(
-                    Icons.sports_soccer,
-                    color: Colors.blue,
-                  ),
-                  SizedBox(width: 10),
-                  Text(
-                    'Ball Tracker',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
+            : Row(
+  children: [
+    Image.asset(
+      'assets/logo.png',
+      width: 32,
+      height: 32,
+    ),
+    const SizedBox(width: 10),
+    const Text(
+      'Kamuolio duomenys',
+      style: TextStyle(
+        fontWeight: FontWeight.bold,
+      ),
+    ),
+  ],
+),
         actions: selectionMode
             ? [
                 IconButton(
@@ -981,7 +1118,9 @@ class _HomePageState extends State<HomePage> {
                 IconButton(
                   tooltip: 'Nauja grupė',
                   onPressed: createGroup,
-                  icon: const Icon(Icons.create_new_folder_outlined),
+                  icon: const Icon(
+                    Icons.create_new_folder_outlined,
+                  ),
                 ),
                 IconButton(
                   tooltip: 'Pasirinkti matavimus',
@@ -1123,20 +1262,21 @@ class _HomePageState extends State<HomePage> {
                             borderRadius:
                                 BorderRadius.circular(20),
                           ),
-                          child: const Column(
-                            children: [
-                              Icon(
-                                Icons.sports_soccer,
-                                size: 50,
-                                color: Colors.grey,
-                              ),
-                              SizedBox(height: 12),
-                              Text(
-                                'Matavimų dar nėra.',
-                                style: TextStyle(fontSize: 18),
-                              ),
-                            ],
-                          ),
+                          child: Column(
+  children: [
+    Image.asset(
+      'assets/logo.png',
+      width: 80,
+      height: 80,
+      fit: BoxFit.contain,
+    ),
+    const SizedBox(height: 12),
+    const Text(
+      'Matavimų dar nėra.',
+      style: TextStyle(fontSize: 18),
+    ),
+  ],
+),
                         ),
                       const SizedBox(height: 30),
                       Row(
@@ -1244,11 +1384,14 @@ class GroupDetailsPage extends StatefulWidget {
   });
 
   @override
-  State<GroupDetailsPage> createState() => _GroupDetailsPageState();
+  State<GroupDetailsPage> createState() =>
+      _GroupDetailsPageState();
 }
 
-class _GroupDetailsPageState extends State<GroupDetailsPage> {
+class _GroupDetailsPageState
+    extends State<GroupDetailsPage> {
   List<Map<String, dynamic>> measurements = [];
+
   bool loading = true;
   String error = '';
 
@@ -1273,6 +1416,7 @@ class _GroupDetailsPageState extends State<GroupDetailsPage> {
       setState(() {
         measurements =
             List<Map<String, dynamic>>.from(data);
+
         loading = false;
         error = '';
       });
@@ -1311,7 +1455,8 @@ class _GroupDetailsPageState extends State<GroupDetailsPage> {
 
     final list = speeds.toList();
 
-    return list.reduce((a, b) => a + b) / list.length;
+    return list.reduce((a, b) => a + b) /
+        list.length;
   }
 
   double get bestSpeed {
@@ -1358,7 +1503,9 @@ class _GroupDetailsPageState extends State<GroupDetailsPage> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Nepavyko pašalinti matavimo: $e'),
+          content: Text(
+            'Nepavyko pašalinti matavimo: $e',
+          ),
         ),
       );
     }
@@ -1736,7 +1883,8 @@ class _MeasurementDetailsPageState
       final time =
           (point['time_seconds'] as num?)?.toDouble() ?? 0.0;
 
-      if (time - lastTime >= selectedInterval - 0.001) {
+      if (time - lastTime >=
+          selectedInterval - 0.001) {
         result.add(point);
         lastTime = time;
       }
@@ -1838,7 +1986,8 @@ class _MeasurementDetailsPageState
                         padding: const EdgeInsets.all(22),
                         decoration: BoxDecoration(
                           color: Colors.blue,
-                          borderRadius: BorderRadius.circular(24),
+                          borderRadius:
+                              BorderRadius.circular(24),
                         ),
                         child: Column(
                           children: [
@@ -1920,7 +2069,8 @@ class _MeasurementDetailsPageState
                         padding: const EdgeInsets.all(18),
                         decoration: BoxDecoration(
                           color: Colors.white,
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius:
+                              BorderRadius.circular(20),
                           border: Border.all(
                             color: Colors.grey.shade200,
                           ),
@@ -1943,11 +2093,12 @@ class _MeasurementDetailsPageState
                                 DropdownButton<double>(
                                   value: selectedInterval,
                                   underline: const SizedBox(),
-                                  items: intervals.map((interval) {
+                                  items:
+                                      intervals.map((interval) {
                                     return DropdownMenuItem<double>(
                                       value: interval,
                                       child: Text(
-                                        '${interval.toStringAsFixed(interval < 1 ? 1 : 1)} s',
+                                        '${interval.toStringAsFixed(1)} s',
                                       ),
                                     );
                                   }).toList(),
@@ -1988,7 +2139,8 @@ class _MeasurementDetailsPageState
                                     borderData: FlBorderData(
                                       show: true,
                                       border: Border.all(
-                                        color: Colors.grey.shade300,
+                                        color:
+                                            Colors.grey.shade300,
                                       ),
                                     ),
                                     titlesData: FlTitlesData(
@@ -2009,14 +2161,18 @@ class _MeasurementDetailsPageState
                                         sideTitles: SideTitles(
                                           showTitles: true,
                                           reservedSize: 30,
-                                          interval: getChartMaxX() > 5
-                                              ? 1
-                                              : 0.5,
+                                          interval:
+                                              getChartMaxX() > 5
+                                                  ? 1
+                                                  : 0.5,
                                           getTitlesWidget:
                                               (value, meta) {
                                             return Text(
-                                              value.toStringAsFixed(1),
-                                              style: const TextStyle(
+                                              value.toStringAsFixed(
+                                                1,
+                                              ),
+                                              style:
+                                                  const TextStyle(
                                                 fontSize: 10,
                                               ),
                                             );
@@ -2030,14 +2186,18 @@ class _MeasurementDetailsPageState
                                         sideTitles: SideTitles(
                                           showTitles: true,
                                           reservedSize: 42,
-                                          interval: getChartMaxY() > 5
-                                              ? 1
-                                              : 0.5,
+                                          interval:
+                                              getChartMaxY() > 5
+                                                  ? 1
+                                                  : 0.5,
                                           getTitlesWidget:
                                               (value, meta) {
                                             return Text(
-                                              value.toStringAsFixed(1),
-                                              style: const TextStyle(
+                                              value.toStringAsFixed(
+                                                1,
+                                              ),
+                                              style:
+                                                  const TextStyle(
                                                 fontSize: 10,
                                               ),
                                             );
@@ -2045,7 +2205,8 @@ class _MeasurementDetailsPageState
                                         ),
                                       ),
                                     ),
-                                    lineTouchData: LineTouchData(
+                                    lineTouchData:
+                                        LineTouchData(
                                       enabled: true,
                                       touchTooltipData:
                                           LineTouchTooltipData(
@@ -2068,16 +2229,19 @@ class _MeasurementDetailsPageState
                                     ),
                                     lineBarsData: [
                                       LineChartBarData(
-                                        spots: visiblePoints.map((point) {
+                                        spots: visiblePoints
+                                            .map((point) {
                                           final time =
-                                              (point['time_seconds']
-                                                          as num?)
-                                                      ?.toDouble() ??
+                                              (point[
+                                                          'time_seconds']
+                                                      as num?)
+                                                  ?.toDouble() ??
                                                   0.0;
 
                                           final speed =
-                                              (point['speed'] as num?)
-                                                      ?.toDouble() ??
+                                              (point['speed']
+                                                      as num?)
+                                                  ?.toDouble() ??
                                                   0.0;
 
                                           return FlSpot(
@@ -2088,7 +2252,9 @@ class _MeasurementDetailsPageState
                                         isCurved: true,
                                         barWidth: 3,
                                         dotData: FlDotData(
-                                          show: visiblePoints.length < 50,
+                                          show:
+                                              visiblePoints.length <
+                                                  50,
                                         ),
                                         belowBarData:
                                             BarAreaData(
@@ -2121,7 +2287,8 @@ class _MeasurementDetailsPageState
                             final point = entry.value;
 
                             final time =
-                                (point['time_seconds'] as num?)
+                                (point['time_seconds']
+                                            as num?)
                                         ?.toDouble() ??
                                     0.0;
 
@@ -2150,7 +2317,8 @@ class _MeasurementDetailsPageState
                                 borderRadius:
                                     BorderRadius.circular(16),
                                 border: Border.all(
-                                  color: Colors.grey.shade200,
+                                  color:
+                                      Colors.grey.shade200,
                                 ),
                               ),
                               child: Row(
@@ -2162,7 +2330,9 @@ class _MeasurementDetailsPageState
                                       color: Colors.blue
                                           .withOpacity(0.1),
                                       borderRadius:
-                                          BorderRadius.circular(12),
+                                          BorderRadius.circular(
+                                        12,
+                                      ),
                                     ),
                                     child: const Icon(
                                       Icons.timeline,
@@ -2177,7 +2347,8 @@ class _MeasurementDetailsPageState
                                       children: [
                                         Text(
                                           '${time.toStringAsFixed(2)} s',
-                                          style: const TextStyle(
+                                          style:
+                                              const TextStyle(
                                             fontWeight:
                                                 FontWeight.bold,
                                             fontSize: 16,
@@ -2187,8 +2358,8 @@ class _MeasurementDetailsPageState
                                         Text(
                                           'Maks.: ${formatSpeed(pointMaxSpeed)}',
                                           style: TextStyle(
-                                            color: Colors.grey
-                                                .shade600,
+                                            color: Colors
+                                                .grey.shade600,
                                             fontSize: 12,
                                           ),
                                         ),
@@ -2201,7 +2372,8 @@ class _MeasurementDetailsPageState
                                     children: [
                                       Text(
                                         formatSpeed(speed),
-                                        style: const TextStyle(
+                                        style:
+                                            const TextStyle(
                                           color: Colors.blue,
                                           fontWeight:
                                               FontWeight.bold,
